@@ -27,6 +27,10 @@
       <button data-act="reset" title="처음으로 (Shift+F5)">⏹ 초기화</button>
       <label class="speed" title="실행 속도">속도 <input type="range" id="speed" min="1" max="10" value="6"></label>
       <button data-act="native" title="네이티브 인터프리터로 전속력 실행 (Ctrl+Enter)">⚡ 네이티브</button>
+      <select id="sel-rule" title="실행 규칙 — 표준: 아희 표준 규칙 / 백준: 채점기 rpaheui 1.2.2-24 -O2를 그대로 흉내 냄 (-O2가 언더플로 검사를 지우는 버그, 64비트 정수, 내림 나눗셈, 숫자 입력 규칙 포함)">
+        <option value="standard">규칙: 표준</option>
+        <option value="rpaheui">규칙: 백준 (rpaheui -O2)</option>
+      </select>
     </div>
     <div class="group tools" role="radiogroup" aria-label="마우스 도구">
       <button data-tool="cursor" title="클릭: 그 칸에 입력 · 드래그: 사각형 선택 (Shift 더하기, Alt 빼기) (Alt+1)">⌶ 커서·선택</button>
@@ -120,6 +124,7 @@
   </div>
 
   <script src="aheui.js"></script>
+  <script src="rpaheui.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -45,7 +45,12 @@ public sealed class Output
     public void WriteCodepoint(long cp)
     {
         if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
-        int c = (int)cp;
+        WriteCodepointRaw((int)cp);
+    }
+
+    /// <summary>0..0x10FFFF 코드값을 그대로 UTF-8로 쓴다 (서로게이트도 3바이트로, rpaheui처럼).</summary>
+    public void WriteCodepointRaw(int c)
+    {
         Ensure(4);
         var b = _buf;
         if (c < 0x80) b[_pos++] = (byte)c;

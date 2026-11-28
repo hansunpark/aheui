@@ -22,15 +22,21 @@ public static class Cli
           --rpaheui-input
                        입력을 백준 채점기(rpaheui 1.2.2-24)와 똑같이 읽기: 숫자 앞 공백을 건너뛰지 않고,
                        숫자 뒤 ' '/'\t'/'\n' 하나를 먹고, 숫자가 없으면(EOF 포함) 런타임 에러(종료 코드 1)
+          --rpaheui    백준 채점기(rpaheui 1.2.2-24 -O2)를 그대로 흉내 내서 실행: rpaheui 컴파일러와 -O2 최적화
+                       (언더플로 검사가 지워지는 버그 포함), 64비트 정수, 내림 나눗셈, 가장자리 규칙, 입력 규칙까지 같다.
+                       죽는 곳에서는 종료 코드 1. --dump와 함께 쓰면 rpaheui 어셈블리(-T asm)를 출력
 
         에이전트/디버깅용 하위 명령: aheui explain | asm | trace | lint <파일>  (aheui trace --help)
         """;
 
     public static int Run(string[] args)
     {
+        // 리다이렉트된 표준 오류는 콘솔 코드 페이지(CP949 등)가 아니라 UTF-8로 (IDE가 UTF-8로 읽는다)
+        if (Console.IsErrorRedirected)
+            Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true });
         if (args.Length > 0 && AgentTools.IsSubcommand(args[0])) return AgentTools.Main(args);
         string? file = null, code = null;
-        bool optimize = true, dump = false, stats = false, profile = false, jit = true, rpaheuiInput = false;
+        bool optimize = true, dump = false, stats = false, profile = false, jit = true, rpaheuiInput = false, rpaheui = false;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -42,6 +48,7 @@ public static class Cli
                 case "--profile": profile = true; break;
                 case "--no-jit": jit = false; break;
                 case "--rpaheui-input": rpaheuiInput = true; break;
+                case "--rpaheui": rpaheui = true; break;
                 case "-h" or "--help": Console.Error.WriteLine(Usage); return 0;
                 default:
                     if (args[i].StartsWith('-') && args[i] != "-") { Console.Error.WriteLine($"알 수 없는 옵션: {args[i]}\n\n{Usage}"); return 2; }
@@ -54,7 +61,9 @@ public static class Cli
             if (file == null) { Console.Error.WriteLine(Usage); return 2; }
             try
             {
-                code = file == "-" ? new StreamReader(Console.OpenStandardInput(), Encoding.UTF8).ReadToEnd()
+                // rpaheui는 BOM을 지우지 않고 글자 하나로 친다
+                code = rpaheui ? Encoding.UTF8.GetString(file == "-" ? ReadAll(Console.OpenStandardInput()) : File.ReadAllBytes(file))
+                     : file == "-" ? new StreamReader(Console.OpenStandardInput(), Encoding.UTF8).ReadToEnd()
                                    : File.ReadAllText(file, Encoding.UTF8);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -63,6 +72,8 @@ public static class Cli
                 return 2;
             }
         }
+
+        if (rpaheui) return RunRpaheui(code, dump, stats);
 
         var sw = Stopwatch.StartNew();
         if (Environment.GetEnvironmentVariable("AHEUI_JIT_THRESHOLD") is { } th) Vm.JitThreshold = long.Parse(th);
@@ -112,6 +123,45 @@ public static class Cli
                 return 0;
             default:
                 return result.ExitCode;
+        }
+    }
+
+    static byte[] ReadAll(Stream s)
+    {
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    static int RunRpaheui(string code, bool dump, bool stats)
+    {
+        var sw = Stopwatch.StartNew();
+        var stdout = Console.OpenStandardOutput();
+        var output = new Output(stdout);
+        try
+        {
+            var program = RpaheuiProgram.Compile(code);
+            var compileTime = sw.Elapsed;
+            if (dump) { Console.Out.Write(program.WriteAsm()); return 0; }
+            var input = new Input(Console.OpenStandardInput(), Console.IsInputRedirected ? null : output, rpaheui: true);
+            sw.Restart();
+            int exit = RpaheuiVm.Run(program, input, output);
+            output.Flush();
+            if (stats)
+                Console.Error.WriteLine($"[aheui] rpaheui -O2: {program.Size} lines, compile {compileTime.TotalMilliseconds:F2} ms, run {sw.Elapsed.TotalMilliseconds:F2} ms");
+            return exit;
+        }
+        catch (RpaheuiCrash e)
+        {
+            output.Flush();
+            Console.Error.WriteLine($"aheui: {e.Message}");
+            return 1;
+        }
+        catch (RpaheuiHang e)
+        {
+            output.Flush();
+            Console.Error.WriteLine($"aheui: {e.Message}");
+            return 1;
         }
     }
 

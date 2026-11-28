@@ -72,7 +72,8 @@ sealed class MainForm : Form
                 "runNative" => await RunNative(
                     msg["code"]?.GetValue<string>() ?? "",
                     msg["input"]?.GetValue<string>() ?? "",
-                    msg["timeoutMs"]?.GetValue<int>() ?? 30000),
+                    msg["timeoutMs"]?.GetValue<int>() ?? 30000,
+                    msg["rule"]?.GetValue<string>() == "rpaheui"),
                 "openFile" => OpenFile(msg["kind"]?.GetValue<string>() ?? "aheui"),
                 "saveFile" => SaveFile(
                     msg["content"]?.GetValue<string>() ?? "",
@@ -124,7 +125,7 @@ sealed class MainForm : Form
     }
 
     /// <summary>이 실행 파일을 `--run` 모드로 띄워 코드를 실행한다 (무한 루프도 시간 제한으로 끊을 수 있게 별도 프로세스).</summary>
-    static async Task<object> RunNative(string code, string input, int timeoutMs)
+    static async Task<object> RunNative(string code, string input, int timeoutMs, bool rpaheui)
     {
         string tmp = Path.Combine(Path.GetTempPath(), $"aheui-ide-{Guid.NewGuid():N}.aheui");
         await File.WriteAllTextAsync(tmp, code, new UTF8Encoding(false));
@@ -137,12 +138,14 @@ sealed class MainForm : Form
                 RedirectStandardError = true,
                 UseShellExecute = false,
                 CreateNoWindow = true,
+                StandardInputEncoding = new UTF8Encoding(false), // 실행기는 입력을 UTF-8 바이트로 읽는다
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
             };
             psi.ArgumentList.Add("--run");
             psi.ArgumentList.Add(tmp);
             psi.ArgumentList.Add("--stats");
+            if (rpaheui) psi.ArgumentList.Add("--rpaheui"); // 백준 채점기(rpaheui -O2) 규칙
 
             var sw = Stopwatch.StartNew();
             using var p = Process.Start(psi)!;
