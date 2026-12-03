@@ -46,10 +46,14 @@ class Session {
     if (!this.machine) {
       this.trace.clear();
       this.native = null;
-      this.machine = new A.Machine(this.doc, this.input, {
+      const opts = {
         history: true,
         onMove: (fx, fy, tx, ty, dir, delta, steps) => this.recordMove(fx, fy, tx, ty, dir, delta, steps),
-      });
+      };
+      // 백준 규칙: 시작할 때의 코드를 rpaheui -O2로 컴파일해서 돌린다 (실행 중 편집은 초기화해야 반영)
+      this.machine = this.app.rule === 'rpaheui'
+        ? new globalThis.Rpaheui.Machine(this.doc.text(), this.input, opts)
+        : new A.Machine(this.doc, this.input, opts);
     }
     return this.machine;
   }
@@ -85,6 +89,7 @@ class App {
     this.clips = [];
     this.palette = [];
     this.runner = null;
+    this.rule = 'standard'; // 실행 규칙: 'standard' | 'rpaheui' (백준 채점기)
     this.z = 10;
     this.floatSeq = 1;
     this.clipSeq = 1;
@@ -164,6 +169,7 @@ class App {
       sw.append(b);
     });
     this.renderSwatches();
+    $('sel-rule').onchange = () => this.setRule($('sel-rule').value);
     const sel = $('sel-sample');
     SAMPLES.forEach((s, i) => sel.add(new Option(s.name, i)));
     sel.onchange = async () => {
@@ -181,6 +187,20 @@ class App {
       this.updateTitle();
       s.view.el.focus();
     };
+  }
+
+  setRule(rule) {
+    rule = rule === 'rpaheui' ? 'rpaheui' : 'standard';
+    $('sel-rule').value = rule;
+    if (this.rule === rule) return;
+    if (this.runner) this.pause();
+    this.rule = rule;
+    for (const s of this.sessions) { s.native = null; s.resetMachine(); }
+    this.renderRunPanel();
+    this.status(rule === 'rpaheui'
+      ? '실행 규칙: 백준 채점기 (rpaheui 1.2.2-24 -O2) — 실행을 처음부터 다시 합니다'
+      : '실행 규칙: 아희 표준 — 실행을 처음부터 다시 합니다');
+    this.scheduleSave();
   }
 
   renderSwatches() {
@@ -425,7 +445,8 @@ class App {
     s.native = { running: true };
     this.renderRunPanel();
     try {
-      s.native = await host.call('runNative', { code: s.doc.text(), input: s.input, timeoutMs: 30000 });
+      s.native = await host.call('runNative', { code: s.doc.text(), input: s.input, timeoutMs: 30000, rule: this.rule });
+      s.native.rule = this.rule;
     } catch (e) {
       s.native = { error: e.message };
     }
@@ -454,13 +475,16 @@ class App {
       else if (n.timedOut) { st.textContent = '네이티브: 30초 시간 초과'; st.className = 'error'; }
       else {
         const err = (n.stderr || '').split('\n').filter(l => l && !l.startsWith('[aheui]')).join(' ');
-        st.textContent = `네이티브: 종료 코드 ${n.exitCode}, ${n.elapsedMs.toFixed(0)} ms` + (err ? ` — ${err}` : '');
-        if (err) st.className = 'error';
+        st.textContent = `네이티브${n.rule === 'rpaheui' ? '(백준)' : ''}: 종료 코드 ${n.exitCode}, ${n.elapsedMs.toFixed(0)} ms` + (err ? ` — ${err}` : '');
+        if (err || (n.rule === 'rpaheui' && n.exitCode !== 0)) st.className = 'error';
       }
     } else if (!m) st.textContent = '준비';
-    else if (m.error) { st.textContent = '오류: ' + m.error; st.className = 'error'; }
-    else if (m.halted) st.textContent = `종료 (종료 코드 ${m.exitCode})`;
-    else st.textContent = running ? '실행 중' : m.steps ? '일시정지' : '준비';
+    else if (m.error) { st.textContent = (m.rpaheui ? '런타임 에러: ' : '오류: ') + m.error; st.className = 'error'; }
+    else if (m.halted) {
+      st.textContent = `종료 (종료 코드 ${m.exitCode}${m.rpaheui && m.exitCode !== 0 ? ' → 백준에서는 런타임 에러' : ''})`;
+      if (m.rpaheui && m.exitCode !== 0) st.className = 'error';
+    } else st.textContent = running ? '실행 중' : m.steps ? '일시정지' : '준비';
+    if (m && m.rpaheui && !s.native && s.doc.text() !== m.source) st.textContent += ' · 코드가 바뀜: ⏹ 초기화해야 반영';
     $('st-steps').textContent = m ? m.steps.toLocaleString() : '0';
     $('st-pos').textContent = m ? `(${m.x}, ${m.y})` : '(0, 0)';
     $('st-dir').textContent = A.DIR_NAMES[m ? m.dir : A.DOWN];
@@ -945,6 +969,7 @@ class App {
     return {
       version: 2,
       tool: this.tool,
+      rule: this.rule,
       penColor: this.penColor,
       sessions: this.sessions.map(s => ({
         id: s.id, name: s.name, kind: s.kind, input: s.input, filePath: s.filePath, fileName: s.fileName,
@@ -985,6 +1010,8 @@ class App {
     this.clipSeq = Math.max(1, ...this.clips.map(c => c.id + 1));
     if (w.penColor) this.penColor = w.penColor;
     if (TOOLS.includes(w.tool)) this.tool = w.tool;
+    this.rule = w.rule === 'rpaheui' ? 'rpaheui' : 'standard';
+    $('sel-rule').value = this.rule;
     this.renderSwatches();
     this.renderClips();
     this.renderDock();
